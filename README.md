@@ -1,4 +1,4 @@
-# Victory-xmem-tux
+# VI LAUNCHER
 
 Launcher gráfico para Linux de los ports oficiales de VIctory-xmem.
 
