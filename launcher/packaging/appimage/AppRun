@@ -1,0 +1,102 @@
+#!/bin/sh
+# AppRun del AppImage de VI LAUNCHER.
+#
+# Antes de abrir la interfaz:
+#   1. deja una sola instancia del lanzador (cierra la anterior si existía);
+#   2. si hay una partida en marcha, la termina y la relanza limpia;
+#   3. al salir, desmonta este AppImage y termina su runtime.
+#
+# Depuración: VICTORY_APPIMAGE_DEBUG=1 muestra lo que hace cada paso.
+
+HERE="$(dirname "$(readlink -f "$0")")"
+export PATH="$HERE/usr/bin:$PATH"
+
+log() {
+  if [ -n "${VICTORY_APPIMAGE_DEBUG:-}" ]; then
+    printf 'apprun: %s\n' "$*" >&2
+  fi
+  return 0
+}
+
+# --- 1. Otras instancias del lanzador -------------------------------------
+# Se buscan por el ejecutable (el nombre del proceso se trunca a 15 letras).
+for p in /proc/[0-9]*; do
+  [ -r "$p/exe" ] || continue
+  exe=$(readlink "$p/exe" 2>/dev/null) || continue
+  case "$exe" in
+    */usr/bin/victory-launcher)
+      log "cerrando lanzador anterior ${p#/proc/}"
+      kill -9 "${p#/proc/}" 2>/dev/null || true
+      ;;
+  esac
+done
+
+# --- 2. Partida en marcha -------------------------------------------------
+# El juego corre en su propio scope (um-play-*), así que sobrevive al cierre
+# del lanzador. Si se abre la app con una partida viva, se termina para que la
+# nueva arranque sin chocar con la anterior.
+game=0
+if systemctl --user list-units 'um-play-*' --no-legend 2>/dev/null | grep -q .; then
+  game=1
+fi
+if pgrep -x victory.exe >/dev/null 2>&1; then
+  game=1
+fi
+
+if [ "$game" = 1 ]; then
+  log "terminando la partida anterior"
+  systemctl --user kill -s KILL 'um-play-*.scope' 2>/dev/null || true
+  systemctl --user reset-failed 'um-play-*.scope' 2>/dev/null || true
+  pkill -9 -x victory.exe 2>/dev/null || true
+
+  # Esperar a que el scope desaparezca (máx. 10 s) antes de relanzar.
+  n=0
+  while [ "$n" -lt 20 ]; do
+    systemctl --user list-units 'um-play-*' --no-legend 2>/dev/null | grep -q . || break
+    sleep 0.5
+    n=$((n + 1))
+  done
+fi
+
+# --- 3. Runtime de este AppImage -----------------------------------------
+# Es el proceso cuyo ejecutable es el propio AppImage. Se guarda ahora para
+# poder terminarlo al final sin matar por nombre a otros runtimes.
+runtime=""
+if [ -n "${APPIMAGE:-}" ]; then
+  for p in /proc/[0-9]*; do
+    [ -r "$p/exe" ] || continue
+    [ "$(readlink "$p/exe" 2>/dev/null)" = "$APPIMAGE" ] || continue
+    pid=${p#/proc/}
+    if [ -z "$runtime" ] || [ "$pid" -gt "$runtime" ]; then
+      runtime=$pid
+    fi
+  done
+fi
+
+# --- 4. Interfaz -----------------------------------------------------------
+if [ "$game" = 1 ]; then
+  # Se cerró una partida: abrir la nueva sin obligar a pulsar Jugar.
+  VICTORY_LAUNCHER_PLAY_ON_START=1
+  export VICTORY_LAUNCHER_PLAY_ON_START
+fi
+
+"$HERE/usr/bin/victory-launcher" "$@"
+status=$?
+
+# --- 5. Limpieza -----------------------------------------------------------
+# Si se lanzó el juego, su namespace de montaje mantiene ocupado este
+# AppImage: sin un desmontaje perezoso el runtime no podría salir.
+for tool in fusermount3 fusermount; do
+  if command -v "$tool" >/dev/null 2>&1; then
+    "$tool" -uz "${APPDIR:-$HERE}" 2>/dev/null || true
+  fi
+done
+
+# Tras el desmontaje el runtime se queda esperando al demonio FUSE e ignora
+# SIGTERM. Su trabajo ya está hecho, así que se le pide que termine.
+sleep 2
+if [ -n "$runtime" ] && [ -d "/proc/$runtime" ]; then
+  kill -9 "$runtime" 2>/dev/null || true
+fi
+
+exit $status

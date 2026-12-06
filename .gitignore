@@ -1,0 +1,6 @@
+/target/
+/dist/
+/VI-LAUNCHER-*.AppImage
+launcher/target/
+*.log
+.DS_Store

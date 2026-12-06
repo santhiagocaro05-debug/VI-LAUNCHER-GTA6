@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=VI LAUNCHER
+Comment=Instalador y lanzador de VIctory xmem para Linux (AMD/NVIDIA)
+Exec=victory-launcher
+Icon=victory-launcher
+Categories=Game;Emulator;
+Keywords=victory;xmem;launcher;amd;nvidia;
+Terminal=false
+StartupWMClass=victory-launcher
